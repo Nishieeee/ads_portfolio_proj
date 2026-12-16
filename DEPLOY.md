@@ -111,11 +111,30 @@ Tables: 11 (admin_users, contact_inquiries, my_basic_info, ...)
 my_projects rows: 0 | admin_users rows: 1
 ```
 
-`portfolio_cms.sql` creates the schema plus the `admin` user, site settings, and page sections — **no portfolio content**. After deploying, either add content through `/admin`, or copy your local content with a data-only dump and the same importer (with the §2.3 env vars still set):
+`portfolio_cms.sql` creates the schema plus the `admin` user, site settings, and page sections — **no portfolio content**. The deployed site therefore shows the hero and empty sections until you add content through `/admin` or copy your local content.
+
+**Option A (recommended): seed from `portfolio_data.json`.** The repo's seeder reads that JSON and inserts only into empty tables, so it cannot collide with the seeded settings/sections/admin. Requires `portfolio_data.json` in the project root locally (it is gitignored and never shipped to Render):
 
 ```bat
-C:\xampp\mysql\bin\mysqldump.exe -u root portfolio_cms --no-create-info --complete-insert > local_data.sql
+cd /d C:\xampp\htdocs\myprojects\ads_portfolio_proj
+C:\xampp\php\php.exe tests\seed_database.php
+```
+
+Expected: one `Seeded: <table> (N items)` line per content table, then `Database seeding finished successfully!`. It skips any table that already contains rows.
+
+**Option B: copy the local database content** (data-only, excluding the three tables the schema already seeded — otherwise you get `Duplicate entry` on primary keys). Start MySQL in XAMPP first, then run in `cmd` with the §2.3 env vars still set:
+
+```bat
+cd /d C:\xampp\htdocs\myprojects\ads_portfolio_proj
+C:\xampp\mysql\bin\mysqldump.exe -u root --no-create-info --complete-insert --skip-triggers --skip-add-locks --skip-disable-keys --no-tablespaces --ignore-table=portfolio_cms.admin_users --ignore-table=portfolio_cms.site_settings --ignore-table=portfolio_cms.page_sections portfolio_cms > local_data.sql
 C:\xampp\php\php.exe scripts\import_db.php local_data.sql
+del local_data.sql
+```
+
+If you already imported once and get `Duplicate entry`, clear the content tables first:
+
+```bat
+C:\xampp\php\php.exe -r "require 'Config/database.php'; $p=(new Database())->getConnection(); foreach (['my_projects','my_experience','my_skills','my_education','my_certificates','my_basic_info','my_contact_info'] as $t) { $p->exec('DELETE FROM ' . $t); } echo 'content cleared', PHP_EOL;"
 ```
 
 > Alternative: use a MySQL 8–compatible GUI (MySQL Workbench, DBeaver, HeidiSQL) — connect with the same host/port/user/password, TLS required, open `defaultdb`, and run `portfolio_cms.sql` **minus the first two lines**.
@@ -185,6 +204,28 @@ Run these in `cmd` (or open in a browser):
 | SQL blocked | `curl -i https://YOUR-APP.onrender.com/portfolio_cms.sql` | `403` |
 | Source blocked | `curl -i https://YOUR-APP.onrender.com/Config/database.php` | `403` |
 | Tests blocked | `curl -i https://YOUR-APP.onrender.com/tests/` | `403` |
+
+### 4.1 Terminal verification (adds no content)
+
+Read-only smoke test — verifies pages, DB connectivity, content counts, auth lifecycle, write protection, validation, and blocked paths. It only creates/revokes an admin token; no rows are written:
+
+```bat
+set APP_URL=https://YOUR-APP.onrender.com
+set ADMIN_USER=admin
+set ADMIN_PASS=your-password
+C:\xampp\php\php.exe scripts\smoke_test.php
+```
+
+Exit code `0` = all checks passed. If you rotated the admin password, set `ADMIN_PASS` accordingly.
+
+Full CRUD suite (creates temporary records and deletes them in the same run — net zero content; if a run is interrupted, delete the leftover `smoke`/test rows in `/admin`):
+
+```bat
+set TEST_BASE_URL=https://YOUR-APP.onrender.com
+set TEST_ADMIN_USER=admin
+set TEST_ADMIN_PASS=your-password
+C:\xampp\php\php.exe tests\test_all_endpoints.php
+```
 
 Disable the fallback check: if `/` shows the **old static portfolio content** instead of the Aiven data, the DB connection failed and `index.php` silently used `portfolio_data.json` (not shipped in the image — so a broken DB shows the built-in defaults instead). Check Render **Logs** for `[Database] Connection failed: ...`.
 

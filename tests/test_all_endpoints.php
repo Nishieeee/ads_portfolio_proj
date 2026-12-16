@@ -1,6 +1,11 @@
 <?php
 
-$baseUrl = "http://localhost/myprojects/ads_portfolio_proj/api";
+// Override to test a deployed instance:
+//   set TEST_BASE_URL=https://your-app.onrender.com
+//   set TEST_ADMIN_USER=admin && set TEST_ADMIN_PASS=your-password
+$baseUrl = rtrim(getenv('TEST_BASE_URL') ?: 'http://localhost/myprojects/ads_portfolio_proj', '/') . '/api';
+$testAdminUser = getenv('TEST_ADMIN_USER') ?: 'admin';
+$testAdminPass = getenv('TEST_ADMIN_PASS') ?: 'adminpassword123';
 $passCount = 0;
 $failCount = 0;
 $testsRun = 0;
@@ -84,12 +89,14 @@ runTest("POST /api/auth/login with empty body -> 400 Bad Request", function() {
 });
 
 runTest("POST /api/auth/login with invalid password -> 401 Unauthorized", function() {
-    $res = request('POST', '/auth/login', ['username' => 'admin', 'password' => 'wrongpassword']);
+    global $testAdminUser;
+    $res = request('POST', '/auth/login', ['username' => $testAdminUser, 'password' => 'wrongpassword']);
     return $res['status'] === 401 ? true : "Got status {$res['status']}";
 });
 
 runTest("POST /api/auth/login with valid credentials -> 200 & returns Bearer token", function() use (&$adminToken) {
-    $res = request('POST', '/auth/login', ['username' => 'admin', 'password' => 'adminpassword123']);
+    global $testAdminUser, $testAdminPass;
+    $res = request('POST', '/auth/login', ['username' => $testAdminUser, 'password' => $testAdminPass]);
     if ($res['status'] === 200 && !empty($res['body']['data']['token'])) {
         $adminToken = $res['body']['data']['token'];
         return true;
@@ -109,7 +116,8 @@ runTest("GET /api/auth/me with forged token -> 401 Unauthorized", function() {
 
 runTest("GET /api/auth/me with valid Bearer token -> 200 & returns admin username", function() use (&$adminToken) {
     $res = request('GET', '/auth/me', null, $adminToken);
-    return ($res['status'] === 200 && ($res['body']['data']['username'] ?? '') === 'admin') ? true : "Status: {$res['status']}";
+    global $testAdminUser;
+    return ($res['status'] === 200 && ($res['body']['data']['username'] ?? '') === $testAdminUser) ? true : "Status: {$res['status']}";
 });
 
 // ==========================================
