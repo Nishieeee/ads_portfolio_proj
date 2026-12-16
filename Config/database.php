@@ -59,7 +59,17 @@ class Database {
             $this->conn = new PDO($dsn, $this->username, $this->password, $options);
         } catch (PDOException $exception) {
             // Log details for operators, never expose credentials/host to clients.
-            error_log('[Database] Connection failed: ' . $exception->getMessage());
+            // Never log secret values - only presence/length so misnamed env vars are diagnosable.
+            error_log(sprintf(
+                '[Database] Connection failed: %s | env DB_HOST=%s DB_PORT=%s DB_NAME=%s DB_USER=%s DB_PASS=%s DB_SSL_CA=%s',
+                $exception->getMessage(),
+                $this->host,
+                $this->port,
+                $this->db_name,
+                $this->username,
+                $this->password === '' ? 'EMPTY' : 'set(len=' . strlen($this->password) . ')',
+                $this->sslCa === '' ? 'EMPTY' : $this->sslCa
+            ));
             throw $exception;
         }
 
