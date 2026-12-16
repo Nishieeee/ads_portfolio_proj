@@ -23,7 +23,8 @@ Local XAMPP keeps working unchanged: when the `DB_*` variables are unset, `Confi
 - [ ] Git repository pushed to GitHub
 - [ ] Render account (sign up with GitHub) — https://dashboard.render.com
 - [ ] Aiven account — https://console.aiven.io
-- [ ] Command Prompt (`cmd`) on Windows; `mysql.exe` ships with XAMPP at `C:\xampp\mysql\bin\mysql.exe`
+- [ ] Command Prompt (`cmd`) on Windows and PHP CLI at `C:\xampp\php\php.exe`
+- [ ] Use the repo's PHP scripts for DB work. XAMPP's bundled `mysql.exe` is a MariaDB client that **cannot authenticate against Aiven MySQL 8** (`caching_sha2_password`) — see §2.3
 
 ---
 
@@ -67,48 +68,57 @@ Open the service → **Overview** → **Connection information**. Copy:
 | Password | `AVNS_xxxxxxxxxxxx` | `DB_PASS` |
 | Database | `defaultdb` | `DB_NAME` |
 
-Also on the Overview page, download the **CA Certificate** (optional fallback — see §5).
+Also on the Overview page, download the **CA Certificate** and save it as `Config\certs\aiven-ca.pem` inside the project. Aiven signs its MySQL certificate with a **private project CA**, which is not in the container's system trust store — so the app must ship this file (it's a public certificate, safe to commit) and point `DB_SSL_CA` at it on Render.
 
 > Do **not** paste these values into any file in the repo. They go only into Render's Environment settings.
 
 ### 2.3 Import the schema
 
-`portfolio_cms.sql` starts with `CREATE DATABASE portfolio_cms; USE portfolio_cms;` which the Aiven admin user may not be allowed to run. Create a stripped copy `import.sql` (without those two lines) and import straight into `defaultdb`.
+Use the repo's PHP importer `scripts/import_db.php`. It uses the same PDO driver as the app, speaks Aiven's `caching_sha2_password` authentication, connects over TLS with the Aiven CA, and skips the `CREATE DATABASE` / `USE` lines automatically.
 
-**Step 1 — strip the two lines (PowerShell):**
-
-```powershell
-cd C:\xampp\htdocs\myprojects\ads_portfolio_proj
-$text = (Get-Content portfolio_cms.sql -Raw -Encoding UTF8) -replace '(?m)^(CREATE DATABASE|USE )[^\r\n]*\r?\n', ''
-[IO.File]::WriteAllText("$PWD\import.sql", $text, (New-Object Text.UTF8Encoding($false)))
-```
-
-**Step 2 — import (run in `cmd`, not PowerShell):**
+**Step 1 — set the connection variables (run in `cmd`):**
 
 ```bat
 cd /d C:\xampp\htdocs\myprojects\ads_portfolio_proj
-C:\xampp\mysql\bin\mysql.exe -h <DB_HOST> -P <DB_PORT> -u avnadmin -p --ssl --default-character-set=utf8mb4 defaultdb < import.sql
+set DB_HOST=your-service-host.aivencloud.com
+set DB_PORT=28808
+set DB_NAME=defaultdb
+set DB_USER=avnadmin
+set DB_PASS=your-aiven-password
+set DB_SSL_CA=Config/certs/aiven-ca.pem
 ```
 
-- Enter the Aiven password when prompted.
-- `--ssl` is required by Aiven (XAMPP ships the MariaDB client; if you use an Oracle MySQL client instead, use `--ssl-mode=REQUIRED`).
-- Expected result: no output (success). Warnings about `--ssl` being preferred are fine.
+Replace every value with the real ones from Aiven → **Overview** (no `<...>` brackets; `cmd` treats `<` / `>` as redirection). Keep this `cmd` window open — §5 reuses these variables.
 
-**Step 3 — verify (run in `cmd`):**
-
-```bat
-C:\xampp\mysql\bin\mysql.exe -h <DB_HOST> -P <DB_PORT> -u avnadmin -p --ssl defaultdb -e "SHOW TABLES; SELECT COUNT(*) AS projects FROM my_projects; SELECT username FROM admin_users;"
-```
-
-Expected: 11 tables, a project count, and one `admin` user.
-
-**Step 4 — delete the temporary file:**
+PowerShell equivalent:
 
 ```powershell
-Remove-Item import.sql
+$env:DB_HOST="your-service-host.aivencloud.com"; $env:DB_PORT="28808"; $env:DB_NAME="defaultdb"
+$env:DB_USER="avnadmin"; $env:DB_PASS="your-aiven-password"; $env:DB_SSL_CA="Config/certs/aiven-ca.pem"
 ```
 
-> Alternative: use a GUI (HeidiSQL, DBeaver, MySQL Workbench) — connect with the same host/port/user/password, TLS required, open `defaultdb`, paste the contents of `portfolio_cms.sql` **minus the first two lines**, run.
+**Step 2 — run the importer:**
+
+```bat
+C:\xampp\php\php.exe scripts\import_db.php portfolio_cms.sql
+```
+
+Expected output:
+
+```
+Imported 14 statements into 'defaultdb' on your-service-host.aivencloud.com:28808
+Tables: 11 (admin_users, contact_inquiries, my_basic_info, ...)
+my_projects rows: 0 | admin_users rows: 1
+```
+
+`portfolio_cms.sql` creates the schema plus the `admin` user, site settings, and page sections — **no portfolio content**. After deploying, either add content through `/admin`, or copy your local content with a data-only dump and the same importer (with the §2.3 env vars still set):
+
+```bat
+C:\xampp\mysql\bin\mysqldump.exe -u root portfolio_cms --no-create-info --complete-insert > local_data.sql
+C:\xampp\php\php.exe scripts\import_db.php local_data.sql
+```
+
+> Alternative: use a MySQL 8–compatible GUI (MySQL Workbench, DBeaver, HeidiSQL) — connect with the same host/port/user/password, TLS required, open `defaultdb`, and run `portfolio_cms.sql` **minus the first two lines**.
 
 ---
 
@@ -143,9 +153,9 @@ In the same page, open **Environment Variables** (or afterwards: Service → **E
 | `DB_NAME` | `defaultdb` | Aiven Overview → Database |
 | `DB_USER` | `avnadmin` | Aiven Overview → User |
 | `DB_PASS` | `AVNS_...` | Aiven Overview → Password |
-| `DB_SSL_CA` | `/etc/ssl/certs/ca-certificates.crt` | fixed path, exists in the Docker image |
+| `DB_SSL_CA` | `/var/www/html/Config/certs/aiven-ca.pem` | fixed path; file committed in the repo (Aiven CA from §2.2) |
 
-`DB_SSL_CA` tells `Config/database.php` to connect with TLS and verify Aiven's certificate against the system CA bundle baked into `php:8.3-apache`.
+`DB_SSL_CA` tells `Config/database.php` to connect with TLS and verify Aiven's certificate against the Aiven project CA. Do **not** use `/etc/ssl/certs/ca-certificates.crt` here — it will fail with `Cannot connect to MySQL using SSL` because Aiven's CA is private.
 
 > Prefer a file? The repo contains `render.yaml`. Dashboard → **New +** → **Blueprint** → pick the repo → fill the six values when prompted. Equivalent result; pick one method, not both.
 
@@ -165,16 +175,16 @@ Run these in `cmd` (or open in a browser):
 
 | Check | Command / URL | Expected |
 |---|---|---|
-| Public site | `curl -i https://<app>.onrender.com/` | `200`, portfolio HTML |
-| API + DB | `curl https://<app>.onrender.com/api/projects` | JSON `{"success":true,...,"data":[...]}` from Aiven |
+| Public site | `curl -i https://YOUR-APP.onrender.com/` | `200`, portfolio HTML |
+| API + DB | `curl https://YOUR-APP.onrender.com/api/projects` | JSON `{"success":true,...,"data":[...]}` from Aiven |
 | Contact form | Submit the form on the site | Success toast; message appears in Admin → Inquiries |
-| Admin login page | `https://<app>.onrender.com/admin/` | Login card (no CMS data in the HTML source) |
+| Admin login page | `https://YOUR-APP.onrender.com/admin/` | Login card (no CMS data in the HTML source) |
 | Login | `admin` / `adminpassword123` | Reloads into the dashboard |
 | Write round-trip | Edit a field (e.g. tagline) → Save → refresh `/` | Change visible on the public site |
 | Logout | Sidebar → **Log out** | Returns to login page; `/admin/` no longer shows data |
-| SQL blocked | `curl -i https://<app>.onrender.com/portfolio_cms.sql` | `403` |
-| Source blocked | `curl -i https://<app>.onrender.com/Config/database.php` | `403` |
-| Tests blocked | `curl -i https://<app>.onrender.com/tests/` | `403` |
+| SQL blocked | `curl -i https://YOUR-APP.onrender.com/portfolio_cms.sql` | `403` |
+| Source blocked | `curl -i https://YOUR-APP.onrender.com/Config/database.php` | `403` |
+| Tests blocked | `curl -i https://YOUR-APP.onrender.com/tests/` | `403` |
 
 Disable the fallback check: if `/` shows the **old static portfolio content** instead of the Aiven data, the DB connection failed and `index.php` silently used `portfolio_data.json` (not shipped in the image — so a broken DB shows the built-in defaults instead). Check Render **Logs** for `[Database] Connection failed: ...`.
 
@@ -184,23 +194,23 @@ Disable the fallback check: if `/` shows the **old static portfolio content** in
 
 The seeded password `adminpassword123` is in the public repo. Replace it.
 
-**Step 1 — generate a bcrypt hash locally:**
-
-```powershell
-C:\xampp\php\php.exe -r "echo password_hash('YourNewStrongPassword!', PASSWORD_BCRYPT), PHP_EOL;"
-```
-
-Copy the output (`$2y$10$...`).
-
-**Step 2 — update the database (run in `cmd`):**
+**Step 1 — set the new password (reuse the `cmd` window from §2.3, same env vars):**
 
 ```bat
-C:\xampp\mysql\bin\mysql.exe -h <DB_HOST> -P <DB_PORT> -u avnadmin -p --ssl defaultdb -e "UPDATE admin_users SET password_hash='<HASH>', auth_token=NULL, token_expires_at=NULL WHERE username='admin';"
+cd /d C:\xampp\htdocs\myprojects\ads_portfolio_proj
+C:\xampp\php\php.exe scripts\set_admin_password.php "YourNewStrongPassword!"
 ```
 
-**Step 3 — kill existing sessions:** Render Dashboard → service → **Manual Deploy** → **Deploy latest commit** (restarts the instance, wiping `/tmp` sessions). Then log in with the new password.
+Expected:
 
-If you forget the password later, repeat Step 1–2.
+```
+Password updated for 'admin' and existing tokens revoked.
+Deploy/restart the web service to clear active admin sessions.
+```
+
+**Step 2 — kill existing sessions:** Render Dashboard → service → **Manual Deploy** → **Deploy latest commit** (restarts the instance, wiping `/tmp` sessions). Then log in with the new password.
+
+If you forget the password later, run the same command again. To target a different username, add it as a second argument: `scripts\set_admin_password.php "NewPass" admin`.
 
 ---
 
@@ -210,7 +220,7 @@ Render Free spins down after 15 minutes without traffic, and the next visitor wa
 
 1. Create a free account at https://cron-job.org.
 2. **Create cronjob**:
-   - URL: `https://<app>.onrender.com/api/projects`
+   - URL: `https://YOUR-APP.onrender.com/api/projects`
    - Schedule: every **10 minutes** (or 14 minutes), 24/7 — or restrict to 06:00–23:59 Asia/Manila to save instance hours.
 3. Save and enable.
 
@@ -226,10 +236,13 @@ Budget math: 24/7 uptime = 31 × 24 = **744 h/month** against Render's **750 fre
 | `Connection refused` / timeout | Wrong `DB_PORT` | Use the 5-digit port, not 3306 |
 | `Access denied for user 'avnadmin'` | Wrong `DB_PASS` / `DB_USER` | Re-copy password; special characters are fine as-is in Render |
 | `Unknown database '...'` | `DB_NAME` wrong | Use `defaultdb` unless you created another database on Aiven |
-| `SSL connection error` / `certificate verify failed` | CA bundle mismatch | Download **CA Certificate** from Aiven Overview → save as `Config/certs/aiven-ca.pem` in the repo → set `DB_SSL_CA=/var/www/html/Config/certs/aiven-ca.pem` → redeploy |
+| `Cannot connect to MySQL using SSL` / certificate verify failed | `DB_SSL_CA` points at a CA that didn't sign Aiven's cert (e.g. the system bundle) | Use the Aiven **CA Certificate** saved as `Config/certs/aiven-ca.pem` in the repo and `DB_SSL_CA=/var/www/html/Config/certs/aiven-ca.pem` → redeploy |
+| Site shows only the hero, nav empty, `/api/projects` returns 500 | DB connection failed → `index.php` falls back to built-in defaults | Check Render **Logs** for `[Database] Connection failed: ...`, then fix env vars per the rows above |
 | `/api/projects` returns `404` | Rewrite not applied | Confirm the Docker build ran `AllowOverride All` and `a2enmod rewrite`; make sure the URL is `/api/projects`, not `/api/index.php` |
 | API returns `{"success":false,"message":"Database connection error."}` | PHP reached the DB layer and failed | Same as the connection rows above; Render Logs has the exact PDO message |
-| Login rejects the password | Password rotated, or schema re-imported | Re-run §5 Step 2 with a fresh hash |
+| `ERROR 1045 (28000): Plugin caching_sha2_password could not be loaded` | XAMPP's `mysql.exe` is a MariaDB client and cannot authenticate to Aiven MySQL 8 | Use `scripts/import_db.php` / `scripts/set_admin_password.php` (§2.3, §5) or a MySQL 8 client |
+| `1064 ... near '"Hi, I'm Clein!"'` during import | Aiven MySQL runs with `ANSI_QUOTES` (double quotes = identifiers) | Fixed in `portfolio_cms.sql` (single-quoted `'Hi, I''m Clein!'`); make sure you pulled the latest file, then re-run the importer |
+| Login rejects the password | Password rotated, or schema re-imported | Re-run §5 with a new password |
 | Login succeeds but page reloads back to login | Session cookie not persisted | Always use the `https://` Render URL; confirm you are not blocking cookies; check Logs for session warnings |
 | First visit after idle is slow / loading page | Free plan spin-up | Expected (~50 s); apply §6 |
 | Admin login works, then 401 after inactivity | Instance restarted → `/tmp` sessions cleared | Log in again |
@@ -239,7 +252,7 @@ Budget math: 24/7 uptime = 31 × 24 = **744 h/month** against Render's **750 fre
 ## 8. Updating the app later
 
 - Any `git push` to `main` auto-deploys (database untouched).
-- Schema changes: apply them to Aiven manually (same `mysql.exe` command with `-e "ALTER TABLE ..."`), and update `portfolio_cms.sql` in the repo so the two stay in sync.
+- Schema changes: apply them to Aiven with a MySQL 8 client, a MySQL 8–compatible GUI, or a one-off PHP script using `Config/database.php` (XAMPP's `mysql.exe` cannot authenticate against Aiven), and update `portfolio_cms.sql` in the repo so the two stay in sync.
 - Env changes: Render Dashboard → **Environment** → edit → save (triggers a redeploy).
 
 ---
@@ -261,4 +274,4 @@ Only if your course does **not** require triggers / stored procedures / function
 
 - Create a Starter cluster at https://tidbcloud.com → **Connect** → copy Host, Port (`4000`), User, Password, Database (`test`).
 - Set the same six env vars on Render, except download the cluster CA to `Config/certs/tidb-ca.pem` and use `DB_SSL_CA=/var/www/html/Config/certs/tidb-ca.pem`.
-- Import: same stripped `import.sql` command with port `4000` and the `test` database.
+- Import: save the TiDB CA as `tidb-ca.pem`, point the §2.3 env vars at TiDB (`DB_PORT=4000`, `DB_NAME=test`, `DB_SSL_CA=tidb-ca.pem`) and run `C:\xampp\php\php.exe scripts\import_db.php portfolio_cms.sql`.

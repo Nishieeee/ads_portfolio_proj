@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS my_basic_info (
     tagline TEXT NOT NULL,
     avatar_url VARCHAR(255),
     resume_url VARCHAR(255),
-    bio_greeting VARCHAR(255) DEFAULT "Hi, I'm Clein!",
+    bio_greeting VARCHAR(255) DEFAULT 'Hi, I''m Clein!',
     bio_paragraphs TEXT
 );
 
@@ -126,6 +126,7 @@ CREATE TABLE IF NOT EXISTS admin_users (
 );
 
 -- Initial Seed Data for Admin Account (Default username: admin, password: adminpassword123)
+-- NOTE: rotate this password after first login (see DEPLOY.md section 5).
 INSERT INTO admin_users (username, password_hash) VALUES
 ('admin', '$2y$12$901IyQtCIPVmvZ8xdnUTFeeY3Rmwf8HDieVajOLcsvnOFnex75OAe')
 ON DUPLICATE KEY UPDATE id = id;
