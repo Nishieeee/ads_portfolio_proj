@@ -2,6 +2,7 @@
 
 require_once __DIR__ . '/BaseController.php';
 require_once __DIR__ . '/../Models/AdminUser.php';
+require_once __DIR__ . '/../../Config/session.php';
 
 class AuthController extends BaseController {
     private AdminUser $model;
@@ -36,9 +37,10 @@ class AuthController extends BaseController {
         // Generate a 7-day cryptographically secure Bearer token
         $token = $this->model->generateToken((int) $user['id']);
 
-        // Start session as optional fallback
-        if (session_status() === PHP_SESSION_NONE && !headers_sent()) {
-            @session_start();
+        // Establish the admin session used by the CMS pages (and as API auth fallback)
+        startAdminSession();
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_regenerate_id(true);
         }
         $_SESSION['admin_user'] = [
             'id'       => (int) $user['id'],
@@ -70,12 +72,14 @@ class AuthController extends BaseController {
             }
         }
 
-        if (session_status() === PHP_SESSION_NONE && !headers_sent()) {
-            @session_start();
-        }
+        startAdminSession();
         $_SESSION = [];
         if (session_status() === PHP_SESSION_ACTIVE) {
-            @session_destroy();
+            if (ini_get('session.use_cookies')) {
+                $params = session_get_cookie_params();
+                setcookie(session_name(), '', time() - 42000, $params['path'], $params['domain'], $params['secure'], $params['httponly']);
+            }
+            session_destroy();
         }
 
         $this->sendResponse(null, 'Logged out successfully.');

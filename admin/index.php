@@ -6,6 +6,45 @@
 
 // 1. Load Data Store (Live MySQL database with graceful JSON fallback)
 require_once dirname(__DIR__) . '/Config/database.php';
+require_once dirname(__DIR__) . '/Config/session.php';
+
+startAdminSession();
+
+// Authentication gate: unauthenticated visitors only receive the login page (no CMS data).
+if (empty($_SESSION['admin_user'])) {
+    ?>
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>Sign In — Clein.dev CMS</title>
+        <link rel="preconnect" href="https://fonts.googleapis.com">
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+        <link href="css/admin.css" rel="stylesheet">
+    </head>
+    <body class="login-page">
+        <form class="login-card" id="loginForm" method="post" action="">
+            <div class="login-brand">&lt;Clein<span>.cms</span>/&gt;</div>
+            <p class="login-sub">Sign in to manage portfolio content.</p>
+
+            <label class="login-label" for="loginUsername">Username</label>
+            <input class="login-input" id="loginUsername" name="username" type="text" required autocomplete="username" autofocus>
+
+            <label class="login-label" for="loginPassword">Password</label>
+            <input class="login-input" id="loginPassword" name="password" type="password" required autocomplete="current-password">
+
+            <p class="login-error" id="loginError" role="alert"></p>
+
+            <button class="login-submit" id="loginSubmit" type="submit">Sign In</button>
+        </form>
+        <script src="js/login.js"></script>
+    </body>
+    </html>
+    <?php
+    exit;
+}
 
 $siteSettings   = ['theme' => 'monochrome', 'site_title' => 'Portfolio CMS', 'availability_badge' => 'Available'];
 $pageSections   = [];
@@ -236,6 +275,7 @@ $activeTheme = $siteSettings['theme'] ?? 'monochrome';
                         <div class="user-role">Administrator</div>
                     </div>
                 </div>
+                <button type="button" class="logout-btn" id="adminLogoutBtn">Log out</button>
             </div>
         </aside>
 

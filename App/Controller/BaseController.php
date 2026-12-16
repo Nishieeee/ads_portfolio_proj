@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/../Models/AdminUser.php';
+require_once __DIR__ . '/../../Config/session.php';
 
 abstract class BaseController {
     protected ?PDO $conn;
@@ -151,9 +152,7 @@ abstract class BaseController {
         }
 
         // 2. Check active PHP session as fallback
-        if (session_status() === PHP_SESSION_NONE && !headers_sent()) {
-            @session_start();
-        }
+        startAdminSession();
 
         if (isset($_SESSION['admin_user']) && is_array($_SESSION['admin_user'])) {
             $this->currentUser = $_SESSION['admin_user'];

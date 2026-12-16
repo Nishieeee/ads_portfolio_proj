@@ -15,40 +15,12 @@ const API_BASE = (() => {
     return '../api';
 })();
 
-const getAuthToken = () => localStorage.getItem('cms_token') || '';
-const setAuthToken = (token) => localStorage.setItem('cms_token', token);
-
-/**
- * Transparent automatic authentication for CMS dashboard operations.
- */
-async function autoLoginAdmin() {
-    try {
-        const res = await fetch(`${API_BASE}/auth/login`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-            body: JSON.stringify({ username: 'admin', password: 'adminpassword123' })
-        });
-        const data = await res.json();
-        if (data?.success && data?.data?.token) {
-            setAuthToken(data.data.token);
-            return data.data.token;
-        }
-    } catch (e) {
-        console.warn('Auto-login attempt failed:', e);
-    }
-    return null;
-}
-
 /**
  * Perform an authenticated AJAX fetch request to the Portfolio CMS REST API.
+ * Authentication uses the admin session cookie (HttpOnly) set by /api/auth/login.
  */
 async function apiFetch(endpoint, options = {}) {
     const url = `${API_BASE}${endpoint}`;
-    
-    let token = getAuthToken();
-    if (!token) {
-        token = await autoLoginAdmin();
-    }
 
     const headers = {
         'Accept': 'application/json',
@@ -56,30 +28,14 @@ async function apiFetch(endpoint, options = {}) {
         ...(options.headers || {})
     };
 
-    if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
-    }
-
     try {
-        const response = await fetch(url, { ...options, headers });
+        const response = await fetch(url, { ...options, headers, credentials: 'same-origin' });
         const data = await response.json().catch(() => null);
 
         if (!response.ok) {
-            // If unauthorized, clear cached token, attempt re-login, and retry once
-            if (response.status === 401 && !options._isRetry) {
-                localStorage.removeItem('cms_token');
-                const newToken = await autoLoginAdmin();
-                if (newToken) {
-                    const retryOptions = {
-                        ...options,
-                        _isRetry: true,
-                        headers: {
-                            ...(options.headers || {}),
-                            'Authorization': `Bearer ${newToken}`
-                        }
-                    };
-                    return apiFetch(endpoint, retryOptions);
-                }
+            // Session expired or missing: reload so the server renders the login page.
+            if (response.status === 401) {
+                window.location.reload();
             }
             const errorMsg = data?.message || `HTTP ${response.status} error occurred.`;
             throw new Error(errorMsg);
@@ -120,9 +76,17 @@ function showToast(message, type = 'success') {
 // Initialization & Tab Navigation
 // --------------------------------------------------------------------------
 document.addEventListener('DOMContentLoaded', async () => {
-    // Ensure initial admin authentication token is available
-    if (!getAuthToken()) {
-        await autoLoginAdmin();
+    // Logout: revoke the server session, then reload into the login page
+    const logoutBtn = document.getElementById('adminLogoutBtn');
+    if (logoutBtn) {
+        logoutBtn.addEventListener('click', async () => {
+            try {
+                await fetch(`${API_BASE}/auth/logout`, { method: 'POST', credentials: 'same-origin' });
+            } catch (_) {
+                // ignore network errors; reload will surface the login page
+            }
+            window.location.reload();
+        });
     }
 
     // 1. Tab Switching & Hash Navigation

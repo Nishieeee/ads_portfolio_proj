@@ -39,7 +39,13 @@ require_once __DIR__ . '/../App/Controller/CertificateController.php';
 require_once __DIR__ . '/../App/Controller/ContactInquiryController.php';
 
 $database = new Database();
-$db = $database->getConnection();
+try {
+    $db = $database->getConnection();
+} catch (Throwable $e) {
+    http_response_code(500);
+    echo json_encode(['success' => false, 'message' => 'Database connection error.']);
+    exit();
+}
 
 $method = $_SERVER['REQUEST_METHOD'];
 

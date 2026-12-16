@@ -1,0 +1,11 @@
+# Disable directory listing
+Options -Indexes
+
+# Block direct web access to schema dumps, local data files, and docs
+<FilesMatch "\.(sql|json|md|lock|log)$">
+    Require all denied
+</FilesMatch>
+
+# Block internal application directories (source, config, tests, tooling)
+RewriteEngine On
+RewriteRule ^(App|Config|tests|scripts|docker)(/|$) - [F,L]

@@ -1,0 +1,10 @@
+.git
+.gitignore
+.dockerignore
+.env
+.env.example
+tests
+scripts
+portfolio_data.json
+portfolio_cms.sql
+*.md
